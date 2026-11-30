@@ -69,9 +69,11 @@ def get_index(config):
     path = ROOT / config.get("rag", {}).get("database", "search.db")
     if not path.exists():
         return None
-    if str(path) not in _index:
-        _index[str(path)] = retrieve.Index(path, ROOT / "data" / "laws.json", ROOT / "data" / "refs.json")
-    return _index[str(path)]
+    municipal = bool(config.get("rag", {}).get("municipal", False))
+    key = f"{path}|{municipal}"
+    if key not in _index:
+        _index[key] = retrieve.Index(path, ROOT / "data" / "laws.json", ROOT / "data" / "refs.json", municipal=municipal)
+    return _index[key]
 
 
 def get_tools(index, config):

@@ -8,3 +8,4 @@ answers*.json
 answers*.jsonl
 search.db
 search.vec*
+data/madrid/

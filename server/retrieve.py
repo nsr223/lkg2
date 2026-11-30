@@ -127,7 +127,7 @@ def places(question):
 JUR_NAMES = {"es": "estatal", "es-an": "Andalucía", "es-ar": "Aragón", "es-as": "Asturias", "es-cb": "Cantabria",
              "es-cl": "Castilla y León", "es-cm": "Castilla-La Mancha", "es-cn": "Canarias", "es-ct": "Cataluña",
              "es-ex": "Extremadura", "es-ga": "Galicia", "es-ib": "Illes Balears", "es-mc": "Región de Murcia",
-             "es-md": "Comunidad de Madrid", "es-nc": "Navarra", "es-pv": "País Vasco", "es-ri": "La Rioja",
+             "es-md": "Comunidad de Madrid", "es-md-mun": "Ayuntamiento de Madrid", "es-nc": "Navarra", "es-pv": "País Vasco", "es-ri": "La Rioja",
              "es-vc": "Comunitat Valenciana", "es-ce": "Ceuta", "es-ml": "Melilla"}
 STATUS_ES = {0: "vigente", 1: "derogada", 2: "sin efecto (expirada)"}
 REL_SHOW = {"SE DEROGA": "derogada por", "SE MODIFICA": "modificada por", "DEROGA": "deroga", "SE DESARROLLA": "desarrollada por"}
@@ -220,7 +220,10 @@ class Vectors:
 
 
 class Index:
-    def __init__(self, db_path, laws_path, refs_path):
+    def __init__(self, db_path, laws_path, refs_path, municipal=False):
+        """municipal: also search municipal regulations (jurisdiction ending in "-mun", added by scripts/add_madrid.py).
+        Off by default, so runs on state and regional law are unchanged when the database has a municipal layer."""
+        self.municipal = municipal
         self.db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, check_same_thread=False)
         raw = json.load(open(laws_path, encoding="utf-8"))
         D = raw["dict"]
@@ -233,6 +236,12 @@ class Index:
                 self.by_num.setdefault(law["num"], []).append(law)
         self.refs = json.load(open(refs_path, encoding="utf-8"))
         self.in_db = {row[0] for row in self.db.execute("SELECT id FROM laws")}
+        # laws that are only in the database (e.g. the municipal layer), not in data/laws.json
+        status = {"in_force": 0, "repealed": 1, "expired": 2}
+        for lid, title, num, rank, jur, st, eli in self.db.execute("SELECT id, title, num, rank, jur, status, eli FROM laws"):
+            if lid not in self.laws:
+                self.laws[lid] = {"id": lid, "title": title, "num": num, "rank": rank, "jur": jur,
+                                  "status": status.get(st, 3), "eli": eli}
         # each law's articles have consecutive ids: keep the ranges to find a row's law quickly
         self.ranges = sorted(self.db.execute("SELECT min(id), max(id), law FROM units GROUP BY law").fetchall())
         self.starts = [r[0] for r in self.ranges]
@@ -394,9 +403,14 @@ class Index:
                     pinned.append(rid)
         if not cand and not pinned:
             return [], terms
+        if not self.municipal:        # municipal regulations only when asked for (config rag.municipal)
+            local = lambda rowid: (self._law_of(rowid).get("jur") or "").endswith("-mun")
+            cand = {r: v for r, v in cand.items() if not local(r)}
+            pinned = [r for r in pinned if not local(r)]
         if regional == "mentioned":   # drop other regions' laws: they mislead more than they help
             allowed = places(question) | set(regions)
-            keep = lambda rowid: (self._law_of(rowid).get("jur") in ("es", None) or self._law_of(rowid).get("jur") in allowed
+            region = lambda j: j[:-4] if j and j.endswith("-mun") else j     # a city's regulations go with its region
+            keep = lambda rowid: (self._law_of(rowid).get("jur") in ("es", None) or region(self._law_of(rowid).get("jur")) in allowed
                                   or self._law_of(rowid).get("id") in named)
             cand = {r: v for r, v in cand.items() if keep(r)}
             pinned = [r for r in pinned if keep(r)]

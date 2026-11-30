@@ -244,6 +244,17 @@ python server/mcp_server.py      # normally started by the client; example clien
 # "mcpServers": {"lkg2": {"command": "python3", "args": ["/path/to/lkg2/server/mcp_server.py"]}}
 ```
 
+**Municipal layer: Madrid (optional).** `scripts/add_madrid.py search.db` adds the 144 municipal ordinances and
+regulations of the [Cibelex Knowledge Graph core sampler](https://huggingface.co/datasets/MAIA-Madrid-IA/cibelex-graph-core-sampler)
+(MAIA, Ayuntamiento de Madrid, CC BY 4.0; ELI/LoRO RDF, current and historical versions), about 5,400 articles and
+provisions, with jurisdiction `es-md-mun`. They are searched only with `rag.municipal: true` in config.yaml (default
+false, so runs on state and regional law are unchanged). Then `scripts/build_vectors.py search.db` embeds only the new
+articles. `scripts/eval_cibelex.py search.db` checks retrieval on the
+[Cibelex questions](https://huggingface.co/datasets/MAIA-Madrid-IA/cibelex-qa-rag-evals) (102 expert questions; 89
+have their sources in the sampler): is the right ordinance and article in the top 6? First run, words only, no tuning
+(30 Nov 2026): right ordinance 30/59 and right article 18/59 of the questions whose gold ordinance could be matched by
+title. Evaluation only: do not tune search settings on these questions.
+
 ## Rebuilding the data
 
 ```bash
