@@ -3,6 +3,7 @@
     ollama pull bge-m3
     python3 scripts/build_vectors.py search.db                 # every article (several hours on a laptop)
     python3 scripts/build_vectors.py search.db --jur es        # only state-level laws (about 60 % of the articles)
+    python3 scripts/build_vectors.py search.db --jur es,es-md-mun   # add a jurisdiction to an existing build (e.g. Madrid)
     python3 scripts/build_vectors.py search.db --max-pieces 1  # only the beginning of each article (about half the time)
 
 Long articles are split into pieces of whole paragraphs and each piece gets its own vector, so a paragraph deep
@@ -61,7 +62,8 @@ def main():
     ap.add_argument("db")
     ap.add_argument("--model", default="bge-m3")
     ap.add_argument("--url", default="http://localhost:11434")
-    ap.add_argument("--jur", help='only laws of this jurisdiction, e.g. "es" for state-level laws')
+    ap.add_argument("--jur", help='only laws of these jurisdictions, comma-separated, e.g. "es" or "es,es-md-mun". '
+                    'An existing build can be extended with more jurisdictions; the new articles are added at the end')
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--piece-chars", type=int, default=1200, help="long articles are split into pieces of about this many characters")
     ap.add_argument("--max-pieces", type=int, default=12, help="pieces embedded per article; 1 = only the beginning (about half the time)")
@@ -70,21 +72,32 @@ def main():
     url = a.url.rstrip("/")
     base = os.path.splitext(a.db)[0] + ".vec"
     db = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
-    titles = dict(db.execute("SELECT id, title FROM laws" + (" WHERE jur = ?" if a.jur else ""), (a.jur,) if a.jur else ()))
+    jurs = [j.strip() for j in a.jur.split(",")] if a.jur else []
+    titles = dict(db.execute("SELECT id, title FROM laws" + (f" WHERE jur IN ({','.join('?' * len(jurs))})" if jurs else ""), jurs))
     todo = [r[0] for r in db.execute("SELECT id, law, unit FROM units ORDER BY id")
             if r[1] in titles and not r[2].startswith("_text_after_")]
     settings = {"model": a.model, "piece_chars": a.piece_chars, "max_pieces": a.max_pieces, "passage_prefix": a.passage_prefix, "jur": a.jur}
     start = 0
     if os.path.exists(base + ".json"):
         meta = json.load(open(base + ".json", encoding="utf-8"))
-        if {k: meta.get(k) for k in settings} != settings:
-            sys.exit(f"{base}.json was made with other settings ({meta}). Delete the search.vec* files to start again.")
+        same = {k: meta.get(k) for k in settings if k != "jur"} == {k: v for k, v in settings.items() if k != "jur"}
+        old = set(meta["jur"].split(",")) if meta.get("jur") else None
+        new = set(jurs) if jurs else None
+        # more jurisdictions than before is fine: their articles come after the ones already done (added later, higher ids)
+        if not same or not (old == new or (old is not None and new is not None and old <= new)):
+            sys.exit(f"{base}.json was made with other settings ({meta}). Use the same settings (you may add jurisdictions to "
+                     f"--jur, e.g. --jur {meta.get('jur') or 'all'},es-md-mun), or delete the search.vec* files to start again.")
         rows = min(os.path.getsize(base + ".ids") // 4, os.path.getsize(base) // (2 * meta["dim"]))
         owners = np.fromfile(base + ".ids", dtype=np.int32, count=rows)
         if rows:   # drop the last article written (it may be incomplete) and continue from it
             last = int(owners[-1])
             rows = int(np.searchsorted(owners, last))
             start = todo.index(last)
+            done = set(np.unique(owners[:rows]).tolist())
+            gap = sum(1 for j in todo[:start] if j not in done)
+            if gap:   # an added jurisdiction has articles in the middle of the ones already done: continuing would skip them
+                sys.exit(f"{gap} articles of the added jurisdictions come before the last one already embedded, so they "
+                         f"cannot be added at the end. Delete the search.vec* files and build again with --jur {a.jur}.")
         for path, size in ((base + ".ids", rows * 4), (base, rows * 2 * meta["dim"])):
             with open(path, "r+b") as f:
                 f.truncate(size)
