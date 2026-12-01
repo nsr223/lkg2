@@ -154,6 +154,8 @@ python server/ask_all.py --questions path/to/benchmark.jsonl --scenario rag --mo
   If the question asks about a past date ("en 2014", "en marzo de 2020", "antes de 2015"), each article is also given
   as it read on that date, from the version history, when that text was different (`rag.graph.dated`). Today's text
   stays too, because a past date in a question may only be when something happened.
+  With `rag.graph.dated_search: true` (off by default) this is replaced by search on the date: see "Search on a
+  past date" below.
   Scenarios 2 and 3a use the same articles, prompt and model, so the difference between them measures the graph.
 - `graph-tools` (scenario 3b, the model queries the graph): instead of receiving a fixed set of articles, the model
   calls four tools and decides what to look up: `search_articles`, `get_article` (with an optional date, to read an
@@ -254,6 +256,27 @@ articles (if your vectors were built for all jurisdictions, leave `--jur` out). 
 have their sources in the sampler): is the right ordinance and article in the top 6? First run, words only, no tuning
 (30 Nov 2026): right ordinance 30/59 and right article 18/59 of the questions whose gold ordinance could be matched by
 title. Evaluation only: do not tune search settings on these questions.
+
+**Search on a past date (optional, scenario 3).** `search.db` holds each article as it reads today, so a question
+about March 2020 is matched against today's texts. `scripts/add_versions.py` adds every earlier version of each
+article of the consolidated laws in the database, with the dates it was in force (about 105,000 versions of 5,000
+laws, 1–2 minutes, about 280 MB more), in separate tables, so search without a date gives the same results as before:
+
+```bash
+python3 scripts/add_versions.py search.db data/hist
+python3 scripts/build_vectors.py search.db --jur es --versions   # optional: search by meaning in the old versions too (about 1 hour)
+```
+
+With `rag.graph.dated_search: true`, when a question names a past date ("en 2019", "en marzo de 2020", "antes de
+2015"), the model is first asked one thing: does the law of that date govern what is asked (FECHA), or is the date
+only background and today's law applies (HOY, as in "me contrataron en 2019, ¿pueden despedirme ahora?")? The date
+itself is read from the question by code, not by the model; if the reply says neither, today's law is used. For
+FECHA, the search runs over the texts in force on that date (articles unchanged since then and earlier versions in
+force that day), and the model gets only those, each earlier version marked "versión vigente del … al …; el texto
+actual es distinto". The response gives `date_found`, `date_choice` and `as_of` (the date searched).
+Limits: laws repealed before the snapshot are not in the database, so their old texts are not found; the date
+reader misses some phrasings ("desde 2020", "en un caso de 2021"); the two word indexes (today's texts and old
+versions) are scored separately and merged as they are.
 
 ## Rebuilding the data
 

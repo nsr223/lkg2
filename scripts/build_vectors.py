@@ -5,11 +5,14 @@
     python3 scripts/build_vectors.py search.db --jur es        # only state-level laws (about 60 % of the articles)
     python3 scripts/build_vectors.py search.db --jur es,es-md-mun   # add a jurisdiction to an existing build (e.g. Madrid)
     python3 scripts/build_vectors.py search.db --max-pieces 1  # only the beginning of each article (about half the time)
+    python3 scripts/build_vectors.py search.db --jur es --versions   # earlier article versions (scripts/add_versions.py)
 
 Long articles are split into pieces of whole paragraphs and each piece gets its own vector, so a paragraph deep
 inside a long article can be found by its own meaning.
 
-The vectors are written next to the database (search.vec, search.vec.ids, search.vec.json). The server uses them
+The vectors are written next to the database (search.vec, search.vec.ids, search.vec.json). With --versions, the
+earlier versions of articles added by scripts/add_versions.py are embedded instead, into search.vvec (same three
+files), for search by meaning on a past date; use the same settings as for search.vec. The server uses them
 when they are there: a question is then matched by meaning as well as by words, so "me pagan tarde el sueldo"
 finds "retrasos continuados en el abono del salario". Nothing leaves this computer.
 
@@ -68,13 +71,17 @@ def main():
     ap.add_argument("--piece-chars", type=int, default=1200, help="long articles are split into pieces of about this many characters")
     ap.add_argument("--max-pieces", type=int, default=12, help="pieces embedded per article; 1 = only the beginning (about half the time)")
     ap.add_argument("--passage-prefix", default="")
+    ap.add_argument("--versions", action="store_true", help="embed the earlier article versions (scripts/add_versions.py) into search.vvec")
     a = ap.parse_args()
     url = a.url.rstrip("/")
-    base = os.path.splitext(a.db)[0] + ".vec"
+    base = os.path.splitext(a.db)[0] + (".vvec" if a.versions else ".vec")
+    table = "vunits" if a.versions else "units"
     db = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
+    if a.versions and not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'vunits'").fetchone():
+        sys.exit(f"{a.db} has no earlier versions: run scripts/add_versions.py {a.db} data/hist first.")
     jurs = [j.strip() for j in a.jur.split(",")] if a.jur else []
     titles = dict(db.execute("SELECT id, title FROM laws" + (f" WHERE jur IN ({','.join('?' * len(jurs))})" if jurs else ""), jurs))
-    todo = [r[0] for r in db.execute("SELECT id, law, unit FROM units ORDER BY id")
+    todo = [r[0] for r in db.execute(f"SELECT id, law, unit FROM {table} ORDER BY id")
             if r[1] in titles and not r[2].startswith("_text_after_")]
     settings = {"model": a.model, "piece_chars": a.piece_chars, "max_pieces": a.max_pieces, "passage_prefix": a.passage_prefix, "jur": a.jur}
     start = 0
@@ -112,7 +119,7 @@ def main():
         for i in range(start, len(todo), a.batch):   # whole articles per step, so a restart never splits one
             ids = todo[i:i + a.batch]
             rows = {r[0]: r for r in db.execute(
-                f"SELECT id, law, context, unit, text FROM units WHERE id IN ({','.join('?' * len(ids))})", ids)}
+                f"SELECT id, law, context, unit, text FROM {table} WHERE id IN ({','.join('?' * len(ids))})", ids)}
             texts, owner = [], []
             for j in ids:
                 _, law, ctx, unit, blob = rows[j]
