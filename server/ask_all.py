@@ -87,8 +87,12 @@ for x in items:
             rec.update(provider=j["provider"], model_id=j["model"], scenario=j["scenario"], mode=j["mode"],
                        answer=j["answer"], seconds=j["seconds"])
             if j.get("sources"):
-                rec["sources"] = [{"n": s["n"], "law": s["law"], "unit": s["unit"], "eli": s.get("eli"), "via": s.get("via")} for s in j["sources"]]
+                rec["sources"] = [{"n": s["n"], "law": s["law"], "unit": s["unit"], "eli": s.get("eli"), "via": s.get("via"),
+                                   **({"since": s["since"], "until": s["until"]} if s.get("until") else {})} for s in j["sources"]]
                 rec["search_terms"] = j.get("search_terms", [])
+            for k in ("date_found", "date_choice", "as_of"):
+                if j.get(k):
+                    rec[k] = j[k]
             if j.get("tool_calls"):
                 rec["tool_calls"] = j["tool_calls"]
             if j.get("citation_check"):

@@ -202,6 +202,23 @@ def parse_rewrite(text):
     return clean(terms.replace("\n", ",").split(","))[:12], clean(re.split(r"[;\n]", laws))[:3]
 
 
+DATE_PROMPT = (
+    "Una pregunta sobre derecho español menciona una fecha pasada. Decide qué ley hay que aplicar para responder a lo "
+    "que se pregunta. Responde solo con una palabra:\n"
+    "FECHA: si lo que se pregunta se rige por la ley vigente en esa fecha (por ejemplo, qué regla, plazo o cuantía regía "
+    "entonces, o qué consecuencias tuvo un hecho ocurrido en esa fecha).\n"
+    "HOY: si la fecha es solo un antecedente y lo que se pregunta se rige por la ley vigente hoy (por ejemplo, algo que "
+    "ocurre ahora o va a ocurrir, aunque la situación empezara en esa fecha)."
+)
+
+
+def parse_date_choice(text):
+    """The model's reply to DATE_PROMPT: "fecha", "hoy", or None if it says neither (the caller then uses today's law)."""
+    t = (text or "").upper()
+    hits = sorted((t.find(w), w) for w in ("FECHA", "HOY") if w in t)
+    return hits[0][1].lower() if hits else None
+
+
 CITATION_PROMPT = (
     " Al final de tu respuesta, añade una sección que empiece exactamente por «REFERENCIAS:» y enumere, una por "
     "línea, cada norma y artículo en que te basas, con este formato:\n- [nombre de la norma], art. [número y apartado]"

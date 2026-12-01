@@ -33,6 +33,9 @@ rag:
     slots: 1                     # how many of the places go to articles reached by a link
     dated: true                  # if the question asks about a past date ("en 2014", "antes de 2015"), also give each article
                                  # as it read then, when it was different (from the version history in data/hist)
+    dated_search: false          # true: for a question with a past date, the model first says whether the law of that date
+                                 # or today's applies; for the date, search the texts in force then (earlier versions:
+                                 # scripts/add_versions.py) and give only those. Replaces "dated" when on. Off = the pilot setup
     links: [text]                # text = articles cited in the text of the best results;
                                  # official = laws officially linked to theirs (developed by, issued under...)
 

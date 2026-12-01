@@ -132,6 +132,8 @@ class Source(BaseModel):
     url: str
     text: str
     via: str | None = Field(None, description="scenario 3: how this article was reached by following a link")
+    since: str | None = Field(None, description="the date this version of the article came into force")
+    until: str | None = Field(None, description="an earlier version (search on a past date): the date it stopped being in force")
 
 
 class Answer(BaseModel):
@@ -147,6 +149,10 @@ class Answer(BaseModel):
     answer_original: str | None = Field(None, description="the model's answer before bracket numbers were corrected (only if any were)")
     citation_check: list[dict] = Field([], description="bracket numbers that did not match the article named next to them")
     tool_calls: list[dict] = Field([], description="scenario 3b: the tools the model called, in order ({tool, args, chars})")
+    date_found: str | None = Field(None, description="the past date found in the question (rag-graph), if any")
+    date_choice: str | None = Field(None, description="with rag.graph.dated_search: the model's choice for that date, "
+                                    "fecha (the law then applies) or hoy (today's law); none if its reply said neither")
+    as_of: str | None = Field(None, description="the date whose texts were searched; none means today's texts")
 
 
 app = FastAPI(title="LKG 2.0 Q&A", version="0.1",
@@ -182,6 +188,7 @@ def qa(q: Question):
     provider = q.provider if mode == "frontier" else None
     start = time.perf_counter()
     sources, terms, trace = [], [], []
+    date_found, date_choice, as_of = None, None, None
     try:
         if scenario == "graph-tools":
             # scenario 3b: the model queries LKG 2.0 itself through tools (the same ones server/mcp_server.py offers)
@@ -225,28 +232,50 @@ def qa(q: Question):
             # (rank, scope, status, amended or repealed by), each article's scope, status and version date, and linked articles.
             kg = scenario == "rag-graph"
             users = [t["content"] for t in history if t["role"] == "user"]
+            graph_cfg = rag.get("graph") or {}
+            dated_search = kg and graph_cfg.get("dated_search", False)
+            if kg:
+                date_found = retrieve.question_date(asked, time.strftime("%Y-%m-%d"))
+            if dated_search and date_found:
+                # The code finds the date; the model only decides whether the law of that date or today's governs what is
+                # asked ("me contrataron en 2019, ¿pueden despedirme ahora?" needs today's law). If unsure: today's.
+                if not index.has_versions:
+                    raise HTTPException(500, "rag.graph.dated_search needs the earlier article versions: run "
+                                             "scripts/add_versions.py search.db data/hist (see the README).")
+                reply, _, _ = llm.ask(config, f"Fecha mencionada: {date_found}\n\nPregunta: {asked}", mode, system=llm.DATE_PROMPT,
+                                      model=q.model, provider=provider)
+                date_choice = llm.parse_date_choice(reply)
+                as_of = date_found if date_choice == "fecha" else None
             found, terms = index.context(query, extra, k=rag.get("results", 6), max_chars=rag.get("max_chars", 3000), hints=hints,
                                          qvec=vec(query), sem_weight=sem.get("weight", 1.0),
                                          earlier=(users[0], vec(users[0])) if users else None,
                                          graph=(rag.get("graph") or {}) if kg else None, records=kg,
                                          regional=rag.get("regional", "mentioned"), boilerplate=rag.get("boilerplate", 0.5),
-                                         transitional=rag.get("transitional", 0.5))
+                                         transitional=rag.get("transitional", 0.5), date=as_of)
             sources = [dict(s, n=i + 1, url=f"https://www.boe.es/buscar/act.php?id={s['law']}") for i, s in enumerate(found)]
-            date = retrieve.question_date(asked, time.strftime("%Y-%m-%d")) if kg and (rag.get("graph") or {}).get("dated", True) else None
+            # without dated search: the older way, today's text found first and the text on the date added below it
+            date = date_found if kg and not dated_search and graph_cfg.get("dated", True) else None
             if date:
                 add_dated_versions(sources, get_tools(index, config), date, terms, rag.get("max_chars", 3000))
             blocks = []
             for s in sources:
                 head = s["title"] + (f" — {s['unit']}" if s["unit"] else " — ficha de la norma (LKG 2.0)")
                 if kg:
-                    info = [f"ámbito: {s['where']}", s["status"]] + ([f"versión vigente desde {s['since']}"] if s.get("since") else [])
+                    if s.get("old"):   # an earlier version, found by searching the texts in force on as_of
+                        when = [f"versión vigente del {s['since']} al {s['until']}; el texto actual es distinto"]
+                    elif as_of and s.get("since"):
+                        when = [f"versión vigente desde {s['since']}; mismo texto el {as_of}"]
+                    else:
+                        when = [f"versión vigente desde {s['since']}"] if s.get("since") else []
+                    info = [f"ámbito: {s['where']}", s["status"]] + when
                     if s.get("dated"):
                         info.append(s["dated"])
                     if s.get("via"):
                         info.append("enlazado: " + s["via"])
                     head += " (" + "; ".join(info) + ")"
                 blocks.append(f"[{s['n']}] {head}\n{s['text']}")
-            prompt = "Fragmentos:\n\n" + "\n\n".join(blocks) + f"\n\nPregunta: {question}"
+            head = f"Fragmentos (textos vigentes el {as_of}):" if as_of else "Fragmentos:"
+            prompt = head + "\n\n" + "\n\n".join(blocks) + f"\n\nPregunta: {question}"
             system = (config.get("rag_prompt") or llm.RAG_PROMPT) + cite
             answer, provider, model = llm.ask(config, prompt, mode, system=system, history=history, model=q.model, provider=provider)
     except llm.ModelError as e:
@@ -258,7 +287,7 @@ def qa(q: Question):
             answer, original = fixed, answer
     return Answer(question=q.question, answer=answer, answer_original=original, citation_check=notes, scenario=scenario, mode=mode, provider=provider, model=model,
                   seconds=round(time.perf_counter() - start, 2), sources=[Source(**{k: s.get(k) for k in Source.model_fields}) for s in sources],
-                  search_terms=terms, tool_calls=trace)
+                  search_terms=terms, tool_calls=trace, date_found=date_found, date_choice=date_choice, as_of=as_of)
 
 
 class AskQuestion(BaseModel):

@@ -100,6 +100,7 @@ FORAL_JURS = ("es-ar", "es-ct", "es-ga", "es-ib", "es-nc", "es-pv")   # regions 
 BOILERPLATE = re.compile(r"entrar[aá] en vigor|entrada en vigor|t[ií]tulo competencial|se dicta al amparo|habilitaci[oó]n "
                          r"(normativa|para el desarrollo)|desarrollo reglamentario|facultad(es)? de desarrollo", re.I)
 OPTION_LINE = re.compile(r"^\s*\(?[a-d][\)\.]\s.*$", re.M)
+VERSION_OFFSET = 100_000_000   # ids of earlier article versions (scripts/add_versions.py) start here
 
 
 def search_text(question):
@@ -247,6 +248,16 @@ class Index:
         self.starts = [r[0] for r in self.ranges]
         base = os.path.splitext(str(db_path))[0] + ".vec"
         self.vectors = Vectors(base) if os.path.exists(base + ".json") else None
+        # earlier versions of articles (scripts/add_versions.py), for search on a past date; unused without a date
+        tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.has_versions = "vunits" in tables
+        if self.has_versions:   # version ids come after every article id, so the ranges stay sorted
+            self.ranges += sorted(self.db.execute("SELECT min(id), max(id), law FROM vunits GROUP BY law").fetchall())
+            self.starts = [r[0] for r in self.ranges]
+        vbase = os.path.splitext(str(db_path))[0] + ".vvec"
+        self.vvectors = Vectors(vbase) if self.has_versions and os.path.exists(vbase + ".json") else None
+        self._since = None      # article id -> date of its current version, loaded on the first search with a date
+        self._valid = {}        # date -> ids of the earlier versions in force on that date
 
     # --- understanding the question -------------------------------------------------------------
     @staticmethod
@@ -324,7 +335,72 @@ class Index:
         args.append(limit)
         return self.db.execute(sql, args).fetchall()
 
+    # --- search on a past date ---------------------------------------------------------------------
+    def in_force_on(self, date):
+        """(current article ids in force on `date`, as a test; ids of the earlier versions in force on `date`).
+        A current article was in force on that date if its current version started on or before it."""
+        if self._since is None:
+            self._since = dict(self.db.execute("SELECT id, since FROM units"))
+        if date not in self._valid:
+            self._valid = {date: {r[0] for r in self.db.execute(
+                "SELECT id FROM vunits WHERE since <= ? AND until > ?", (date, date))} if self.has_versions else set()}
+        since = self._since
+        return (lambda rowid: (since.get(rowid) or "9999") <= date), self._valid[date]
+
+    def _match(self, table, query, law, limit):
+        """bm25 matches in one word index (fts: current articles, vfts: earlier versions), best first."""
+        ids = "units" if table == "fts" else "vunits"
+        sql, args = f"SELECT rowid, bm25({table}, 3.0, 1.0) FROM {table} WHERE {table} MATCH ?", [query]
+        if law:
+            lo, hi = self.db.execute(f"SELECT min(id), max(id) FROM {ids} WHERE law = ?", (law,)).fetchone()
+            if lo is None:
+                return []
+            sql += " AND rowid BETWEEN ? AND ?"
+            args += [lo, hi]
+        sql += f" ORDER BY bm25({table}, 3.0, 1.0)" + (" LIMIT ?" if limit >= 0 else "")
+        return self.db.execute(sql, args + ([limit] if limit >= 0 else [])).fetchall()
+
+    def _fts_at(self, terms, date, law=None, limit=40):
+        """Like _fts, over the texts in force on `date`: current articles unchanged since then, and earlier versions
+        in force that day. The two word indexes score separately; their bm25 scores are merged as they are."""
+        if not terms:
+            return []
+        query = " OR ".join(f'"{t}"' if (len(t) <= 4 or t.isdigit()) else f'"{t}"*' for t in terms)
+        current_ok, old_ok = self.in_force_on(date)
+        want = limit if limit >= 0 else None
+        cur, n = [], (limit * 3 if limit >= 0 else -1)
+        while True:   # most current articles are older than the date: ask for a few more, then filter
+            rows = self._match("fts", query, law, n)
+            cur = [r for r in rows if current_ok(r[0])]
+            if want is None or len(cur) >= want or len(rows) < n:
+                break
+            n *= 4
+        old = [r for r in self._match("vfts", query, law, -1) if r[0] in old_ok] if self.has_versions else []
+        both = sorted(cur + old, key=lambda r: r[1])
+        return both[:want] if want is not None else both
+
+    def _sem(self, qvec, n, date, lo=None, hi=None, law=None):
+        """Search by meaning on a past date: the n closest texts in force on `date`, from the vectors of the current
+        articles and (if built) of the earlier versions."""
+        current_ok, old_ok = self.in_force_on(date)
+        out = []
+        if law:
+            lo, hi = self.db.execute("SELECT min(id), max(id) FROM units WHERE law = ?", (law,)).fetchone()
+        if self.vectors is not None and (not law or lo is not None):
+            out += [h for h in self.vectors.top(qvec, n * 3, lo, hi) if current_ok(h[0])][:n]
+        if self.vvectors is not None:
+            vlo, vhi = (self.db.execute("SELECT min(id), max(id) FROM vunits WHERE law = ?", (law,)).fetchone()
+                        if law else (None, None))
+            if not law or vlo is not None:
+                out += [h for h in self.vvectors.top(qvec, n * 3, vlo, vhi) if h[0] in old_ok][:n]
+        return sorted(out, key=lambda h: -h[1])[:n]
+
     def _unit(self, rowid):
+        if rowid >= VERSION_OFFSET:   # an earlier version (search on a past date)
+            law, unit, ctx, since, until, blob = self.db.execute(
+                "SELECT law, unit, context, since, until, text FROM vunits WHERE id = ?", (rowid,)).fetchone()
+            return {"rowid": rowid, "law": law, "unit": unit, "context": ctx, "since": since, "until": until, "old": True,
+                    "text": zlib.decompress(blob).decode("utf-8")}
         law, unit, ctx, since, blob = self.db.execute(
             "SELECT law, unit, context, since, text FROM units WHERE id = ?", (rowid,)).fetchone()
         return {"rowid": rowid, "law": law, "unit": unit, "context": ctx, "since": since,
@@ -334,14 +410,24 @@ class Index:
         i = bisect.bisect_right(self.starts, rowid) - 1
         return self.laws.get(self.ranges[i][2], {}) if i >= 0 and rowid <= self.ranges[i][1] else {}
 
-    def article(self, law, number):
-        row = self.db.execute("SELECT id FROM units WHERE law = ? AND (unit = ? OR unit LIKE ?)",
-                              (law, f"Artículo {number}", f"Artículo {number} %")).fetchone()
+    def article(self, law, number, date=None):
+        """The id of an article of a law; with a date, of the text in force on that date (or None)."""
+        if date is None:
+            row = self.db.execute("SELECT id FROM units WHERE law = ? AND (unit = ? OR unit LIKE ?)",
+                                  (law, f"Artículo {number}", f"Artículo {number} %")).fetchone()
+            return row[0] if row else None
+        args = (law, f"Artículo {number}", f"Artículo {number} %", date)
+        row = self.db.execute("SELECT id FROM units WHERE law = ? AND (unit = ? OR unit LIKE ?) AND since <= ?", args).fetchone()
+        if not row and self.has_versions:
+            row = self.db.execute("SELECT id FROM vunits WHERE law = ? AND (unit = ? OR unit LIKE ?) AND since <= ? AND until > ?",
+                                  args + (date,)).fetchone()
         return row[0] if row else None
 
     def search(self, question, extra_terms=(), k=6, per_law=3, hints=(), qvec=None, sem_weight=1.0, regional="mentioned",
-               boilerplate=0.5, transitional=0.5):
-        """hints: names of laws that probably govern the question (suggested by the model before the search).
+               boilerplate=0.5, transitional=0.5, date=None):
+        """date: search the texts in force on this date (YYYY-MM-DD) instead of today's: current articles unchanged
+        since then and earlier versions in force that day (needs scripts/add_versions.py). None: today's texts only.
+        hints: names of laws that probably govern the question (suggested by the model before the search).
         qvec: the question as a vector (same model as the article vectors); adds search by meaning to search by words.
         regional: "mentioned" keeps regional laws only for regions the question mentions (by name, demonym, province or
         city, or "derecho foral"), or laws the question names; "all" keeps every law.
@@ -365,8 +451,9 @@ class Index:
         regions = sorted({j for name, j in REGIONS.items() if re.search(rf"(?<![a-z]){name}(?![a-z])", q)})
         region_words = {w for name in REGIONS for w in name.split()}
         terms = [t for t in terms if not regions or not any(w.startswith(t) for w in region_words)] or terms
+        fts = self._fts if date is None else (lambda t, law=None, limit=40: self._fts_at(t, date, law=law, limit=limit))
         cand = {}
-        for rowid, score in self._fts(terms, limit=400):
+        for rowid, score in fts(terms, limit=400):
             cand[rowid] = -score
         # laws with many matching articles are probably the main law on the subject
         per_law_hits = {}
@@ -374,19 +461,23 @@ class Index:
             lid = self._law_of(rowid).get("id")
             per_law_hits[lid] = per_law_hits.get(lid, 0) + 1
         if regions:   # make sure each region the question names gets its own results
-            rows = self._fts(terms, limit=-1)
+            rows = fts(terms, limit=-1)
             for j in regions:
                 for rowid, score in [r for r in rows if self._law_of(r[0]).get("jur") == j][:15]:
                     cand[rowid] = max(cand.get(rowid, 0), -score)
         for law in named + hinted:
-            for rowid, score in self._fts(terms, law=law, limit=15):
+            for rowid, score in fts(terms, law=law, limit=15):
                 cand[rowid] = max(cand.get(rowid, 0), -score)
         sem = {}
         if qvec is not None and self.vectors is not None:   # search by meaning: overall, and inside each law we were pointed to
-            for rowid, sim in self.vectors.top(qvec, 200):
+            for rowid, sim in (self.vectors.top(qvec, 200) if date is None else self._sem(qvec, 200, date)):
                 sem[rowid] = sim
             s_hi, s_lo = (max(sem.values()), min(sem.values())) if sem else (1.0, 0.0)
             for law in named + hinted:
+                if date is not None:
+                    for rowid, sim in self._sem(qvec, 15, date, law=law):
+                        sem.setdefault(rowid, sim)
+                    continue
                 lo, hi = self.db.execute("SELECT min(id), max(id) FROM units WHERE law = ?", (law,)).fetchone()
                 for rowid, sim in (self.vectors.top(qvec, 15, lo, hi) if lo is not None else []):
                     sem.setdefault(rowid, sim)
@@ -398,7 +489,7 @@ class Index:
         pinned = []
         for m in re.finditer(r"art[ií]culo\s+(\d+(?:\s*(?:bis|ter))?)", norm(question)):
             for law in named:
-                rid = self.article(law, m.group(1).replace(" ", " "))
+                rid = self.article(law, m.group(1).replace(" ", " "), date)
                 if rid:
                     pinned.append(rid)
         if not cand and not pinned:
@@ -480,13 +571,13 @@ class Index:
                 out.append((to, label))
         return out
 
-    def expand(self, units, terms, qvec=None, slots=1, links=("text",), top=3):
+    def expand(self, units, terms, qvec=None, slots=1, links=("text",), top=3, date=None):
         """Scenario 3: articles reached by following links from the best results, most relevant first.
 
         From the top results it follows (a) the articles their text refers to and (b) the laws officially
         linked to their laws, searched with the same question. An article reached this way is kept only if it
         shares at least two search terms with the question, so a link alone is not enough. Each one records
-        how it was reached ("via"), which is shown to the model.
+        how it was reached ("via"), which is shown to the model. date: follow links to the texts in force on that date.
         """
         have = {u["rowid"] for u in units}
         cands = {}
@@ -501,10 +592,10 @@ class Index:
             if "text" in links:
                 for law, number in self.cited_in(u)[:12]:
                     if law in self.in_db:
-                        add(self.article(law, number), f"citado en [{i + 1}] {u['unit']}")
+                        add(self.article(law, number, date), f"citado en [{i + 1}] {u['unit']}")
             if "official" in links:
                 for law, label in self.linked_laws(u["law"])[:8]:
-                    for rowid, _ in self._fts(terms, law=law, limit=2):
+                    for rowid, _ in (self._fts(terms, law=law, limit=2) if date is None else self._fts_at(terms, date, law=law, limit=2)):
                         add(rowid, f"norma {label} {short(u['law'])}")
         scored = []
         for rowid, via in cands.items():
@@ -514,8 +605,9 @@ class Index:
             if shared < 2:
                 continue
             sim = 0.0
-            if qvec is not None and self.vectors is not None:
-                hit = self.vectors.top(qvec, 1, rowid, rowid)
+            vectors = self.vvectors if rowid >= VERSION_OFFSET else self.vectors
+            if qvec is not None and vectors is not None:
+                hit = vectors.top(qvec, 1, rowid, rowid)
                 sim = hit[0][1] if hit else 0.0
             scored.append((shared / max(1, len(terms)) + sim, dict(x, via=via)))
         scored.sort(key=lambda p: -p[0])
@@ -539,7 +631,7 @@ class Index:
         return "\n".join(lines)
 
     def context(self, question, extra_terms=(), k=6, max_chars=3000, hints=(), qvec=None, sem_weight=1.0, earlier=None, graph=None,
-                records=True, regional="mentioned", boilerplate=0.5, transitional=0.5):
+                records=True, regional="mentioned", boilerplate=0.5, transitional=0.5, date=None):
         """The sources to give the model: records of named laws first (only with records=True), then the articles found.
 
         records: add a record of each law the question names (rank, scope, status and its links in the graph).
@@ -550,17 +642,18 @@ class Index:
         sources but cannot push out what the original question found.
         graph: scenario 3 settings, e.g. {"slots": 1, "links": ["text"]}. The last `slots` places go
         to articles reached by following links from the best results (see expand); the total stays k.
+        date: give the texts in force on this date (see search); an earlier version has "old" and "until" set.
         """
         units, terms = self.search(question, extra_terms, k=k, hints=hints, qvec=qvec, sem_weight=sem_weight,
-                                   regional=regional, boilerplate=boilerplate, transitional=transitional)
+                                   regional=regional, boilerplate=boilerplate, transitional=transitional, date=date)
         if earlier:
             first, _ = self.search(earlier[0], extra_terms, k=k, hints=hints, qvec=earlier[1], sem_weight=sem_weight,
-                                   regional=regional, boilerplate=boilerplate, transitional=transitional)
+                                   regional=regional, boilerplate=boilerplate, transitional=transitional, date=date)
             keep = first[:(k + 1) // 2]
             units = (keep + [u for u in units if all(u["rowid"] != f["rowid"] for f in keep)])[:k]
         if graph:
             slots = int(graph.get("slots", 1))
-            extra = self.expand(units, terms, qvec=qvec, slots=slots, links=tuple(graph.get("links", ("text",))))
+            extra = self.expand(units, terms, qvec=qvec, slots=slots, links=tuple(graph.get("links", ("text",))), date=date)
             if extra:
                 units = units[:max(0, k - len(extra))] + extra
         sources = []
@@ -575,7 +668,7 @@ class Index:
             sources.append({"kind": "article", "law": u["law"], "title": law["title"], "unit": u["unit"],
                             "where": JUR_NAMES.get(law.get("jur"), law.get("jur")), "status": STATUS_ES.get(law.get("status"), "otro"),
                             "context": u["context"], "since": u["since"], "eli": eli_url(law.get("eli")), "text": text, "full": u["text"],
-                            "via": u.get("via")})
+                            "via": u.get("via"), "until": u.get("until"), "old": u.get("old", False)})
         return sources, terms
 
 
