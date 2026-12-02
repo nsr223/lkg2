@@ -206,9 +206,16 @@ DATE_PROMPT = (
     "Una pregunta sobre derecho español menciona una fecha pasada. Decide qué ley hay que aplicar para responder a lo "
     "que se pregunta. Responde solo con una palabra:\n"
     "FECHA: si lo que se pregunta se rige por la ley vigente en esa fecha (por ejemplo, qué regla, plazo o cuantía regía "
-    "entonces, o qué consecuencias tuvo un hecho ocurrido en esa fecha).\n"
+    "entonces, o qué consecuencias tuvo un hecho ocurrido en esa fecha). Suele preguntarse en pasado: "
+    "«era», «podía», «tenía que», «correspondía».\n"
     "HOY: si la fecha es solo un antecedente y lo que se pregunta se rige por la ley vigente hoy (por ejemplo, algo que "
-    "ocurre ahora o va a ocurrir, aunque la situación empezara en esa fecha)."
+    "ocurre ahora o va a ocurrir, aunque la situación empezara en esa fecha). Suele preguntarse en presente o futuro: "
+    "«puedo», «tengo que», «ahora», «este año».\n\n"
+    "Ejemplos:\n"
+    "En 2016, ¿qué requisitos pedía la ley para darse de alta como autónomo? -> FECHA\n"
+    "Me robaron la bicicleta en 2017. ¿Qué plazo tenía entonces para denunciarlo? -> FECHA\n"
+    "Compré el coche en 2016. ¿Qué etiqueta ambiental necesita hoy para entrar en el centro de la ciudad? -> HOY\n"
+    "Tengo el pasaporte desde 2015. ¿Qué documentos necesito ahora para renovarlo? -> HOY"
 )
 
 
