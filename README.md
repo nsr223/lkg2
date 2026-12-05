@@ -33,6 +33,7 @@ Settings are in `config.example.yaml`; to change them, copy it to `config.yaml` 
 - **Article-by-article history** (for all 12,443 consolidated laws: 8,823 national and 3,620 regional, about 44,800 versions): read a law as it stood on any date, see every version of an article with the reform that introduced it, and the words each reform changed.
 - **EuroVoc**: BOE subjects linked to EuroVoc concepts (about 1,550 subjects, 77% of subject uses; = same, ≈ close, ⊂ broader).
 - **Linked data** for each law (JSON-LD and Turtle): the BOE's own ELI metadata plus what LKG 2.0 adds (status, hierarchy level, links between laws, EuroVoc, article versions).
+- **The whole graph as RDF** (about 7.1 million triples), queryable with SPARQL on a laptop: see "Linked data dump and SPARQL" below.
 - Spanish and English interface.
 
 ## Data and sources
@@ -55,7 +56,7 @@ data/refs.json             all links between laws
 data/eurovoc.json          BOE subject → EuroVoc concept
 data/eli/*.json            the BOE's official ELI metadata, 16 files
 data/hist/*.json.gz        article-by-article versions, packed in 16 gzip files (+ index.json)
-scripts/                   everything needed to rebuild data/ from legalize-es and EuroVoc
+scripts/                   everything needed to rebuild data/ from legalize-es and EuroVoc; build_rdf.py and sparql.py for RDF
 server/                    the local Q&A service (FastAPI): /api/qa, and the page itself
 config.example.yaml        default settings (copy to config.yaml for your own; config.yaml is not committed)
 ```
@@ -277,6 +278,25 @@ actual es distinto". The response gives `date_found`, `date_choice` and `as_of` 
 Limits: laws repealed before the snapshot are not in the database, so their old texts are not found; the date
 reader misses some phrasings ("desde 2020", "en un caso de 2021"); the two word indexes (today's texts and old
 versions) are scored separately and merged as they are.
+
+## Linked data dump and SPARQL
+
+`scripts/build_rdf.py` writes the whole graph as N-Triples (`lkg2.nt.gz`, about 54 MB, under a minute): for each of
+the ~26,000 laws the same triples as the page's linked-data panel (BOE ELI metadata, status, level, links to other
+laws as ELI relations, EuroVoc), plus every article of the consolidated laws with each of its versions, the dates
+each was in force (`eli:version_date`, `lkg2:valid_until`) and the law that introduced it (`lkg2:introduced_by`).
+Article text is not included; the BOE serves it at each law's ELI address.
+
+```bash
+python3 scripts/build_rdf.py                          # -> lkg2.nt.gz (--no-articles: laws, links and subjects only)
+pip install pyoxigraph
+python3 scripts/sparql.py --load lkg2.nt.gz           # once: a local store in lkg2.oxigraph/ (about 30 s)
+python3 scripts/sparql.py --examples                  # example queries, e.g. every version of ET art. 48
+python3 scripts/sparql.py --query "SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }"
+```
+
+For a SPARQL endpoint, run the Oxigraph server on the same store (`oxigraph serve-read-only --location lkg2.oxigraph`,
+then query `http://localhost:7878/query`). Neither file is committed (both are rebuilt from `data/`).
 
 ## Rebuilding the data
 

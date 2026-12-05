@@ -9,3 +9,5 @@ answers*.jsonl
 search.db
 search.vec*
 data/madrid/
+lkg2.nt.gz
+*.oxigraph/
