@@ -168,7 +168,9 @@ def qa_info():
     scenario = config.get("scenario", "plain-llm")
     index = get_index(config)
     return {"service": "lkg2-qa", "scenario": scenario if rag or scenario == "plain-llm" else "plain-llm",
-            "rag_available": rag, "search_by_meaning": bool(index and index.vectors and (config.get("rag", {}).get("semantic") or {}).get("enabled", True)), "mode": config["mode"], "provider": provider, "model": model}
+            "rag_available": rag, "search_by_meaning": bool(index and index.vectors and (config.get("rag", {}).get("semantic") or {}).get("enabled", True)), "mode": config["mode"], "provider": provider, "model": model,
+            "municipal": bool(config.get("rag", {}).get("municipal", False)),
+            "dated_search": bool(((config.get("rag", {}).get("graph") or {}).get("dated_search", False)))}
 
 
 @app.post("/api/qa", response_model=Answer)

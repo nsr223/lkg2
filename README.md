@@ -24,6 +24,22 @@ text, is described below. Optional: search by meaning, with `ollama pull bge-m3`
 `python scripts/build_vectors.py search.db --jur es` (a few hours; can be stopped and resumed).
 Settings are in `config.example.yaml`; to change them, copy it to `config.yaml` and edit the copy.
 
+## The three scenarios at a glance
+
+The Q&A service answers a legal question in one of three ways, so the same model can be compared with and without
+LKG 2.0. Everything runs on your own computer; the model is any local model in Ollama (e.g. qwen3.5:9b, gemma3:12b).
+
+| | Scenario | What the model gets | What you need |
+|---|---|---|---|
+| 1 | `plain-llm`: the model alone | Only the question; it answers from what it learned in training | Ollama and a model |
+| 2 | `rag`: model + article search | The question plus the 6 articles in force that best match it, found by words (and by meaning, if vectors are built), each with its law's title | 1, plus `search.db` (and optionally `search.vec*` for search by meaning) |
+| 3 | `rag-graph`: model + search + graph | The same articles plus what the graph knows: each law's rank, status, amendments and repeals, the date each article's current version took effect, articles reached by following the cross-references, and for questions about a past date the text in force on that date | 2, plus the article history (`data/hist`, in this repository; `scripts/add_versions.py` adds it to `search.db` for search on a past date) |
+
+Scenarios 2 and 3 use the same search, prompt and model, so the difference between them measures what the graph adds.
+A fourth way, `graph-tools`, lets the model query the graph itself through four tools (also offered as an MCP
+server, `server/mcp_server.py`); see "Q&A service" below for details of all four. A step-by-step guide for Windows is
+in [docs/windows.md](docs/windows.md).
+
 ## What it does
 
 - **Search** by title, number or subject, accent-insensitive; also in English through EuroVoc labels.
