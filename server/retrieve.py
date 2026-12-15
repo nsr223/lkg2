@@ -99,6 +99,8 @@ REGION_PLACES = {
 FORAL_JURS = ("es-ar", "es-ct", "es-ga", "es-ib", "es-nc", "es-pv")   # regions with their own civil (foral) law
 BOILERPLATE = re.compile(r"entrar[aá] en vigor|entrada en vigor|t[ií]tulo competencial|se dicta al amparo|habilitaci[oó]n "
                          r"(normativa|para el desarrollo)|desarrollo reglamentario|facultad(es)? de desarrollo", re.I)
+AMENDING = re.compile(r"\b(se modifica|se modifican|se a[ñn]ade|se a[ñn]aden|se introduce|se introducen|se da nueva redacci[oó]n|"
+                      r"queda(n)? redactad[oa]s?|queda(n)? modificad[oa]s?|tendr[aá](n)? la siguiente redacci[oó]n)\b", re.I)
 OPTION_LINE = re.compile(r"^\s*\(?[a-d][\)\.]\s.*$", re.M)
 VERSION_OFFSET = 100_000_000   # ids of earlier article versions (scripts/add_versions.py) start here
 
@@ -424,7 +426,7 @@ class Index:
         return row[0] if row else None
 
     def search(self, question, extra_terms=(), k=6, per_law=3, hints=(), qvec=None, sem_weight=1.0, regional="mentioned",
-               boilerplate=0.5, transitional=0.5, date=None):
+               boilerplate=0.5, transitional=0.5, amending=0.5, date=None):
         """date: search the texts in force on this date (YYYY-MM-DD) instead of today's: current articles unchanged
         since then and earlier versions in force that day (needs scripts/add_versions.py). None: today's texts only.
         hints: names of laws that probably govern the question (suggested by the model before the search).
@@ -434,6 +436,9 @@ class Index:
         boilerplate: score taken off final provisions (and treaty articles) that only say when a law comes into force,
         under what power it is made or who may develop it, unless the question names that law; they match many
         questions and answer few.
+        amending: score taken off provisions of other laws that only amend a law ("se modifica el artículo X, que queda
+        redactado..."), unless the question names their law: the amended law's own consolidated article holds the same
+        words in force, and for a past date the amending text is the newer wording.
         transitional: score taken off transitional provisions of laws the question does not name or the model does not
         suggest, unless the question asks about a past date: they settle one law's changeover and crowd out general rules."""
         past = question_date(question, time.strftime("%Y-%m-%d")) is not None
@@ -524,6 +529,8 @@ class Index:
             if transitional and not past and u["law"] not in named and u["law"] not in hinted \
                     and u["unit"].lower().startswith("disposición transitoria"):
                 score -= transitional
+            if amending and u["law"] not in named and AMENDING.search(u["text"][:400]):
+                score -= amending
             scored.append((score, u))
         scored.sort(key=lambda x: -x[0])
         out, per = [], {}
@@ -631,7 +638,7 @@ class Index:
         return "\n".join(lines)
 
     def context(self, question, extra_terms=(), k=6, max_chars=3000, hints=(), qvec=None, sem_weight=1.0, earlier=None, graph=None,
-                records=True, regional="mentioned", boilerplate=0.5, transitional=0.5, date=None):
+                records=True, regional="mentioned", boilerplate=0.5, transitional=0.5, amending=0.5, date=None):
         """The sources to give the model: records of named laws first (only with records=True), then the articles found.
 
         records: add a record of each law the question names (rank, scope, status and its links in the graph).
@@ -645,10 +652,12 @@ class Index:
         date: give the texts in force on this date (see search); an earlier version has "old" and "until" set.
         """
         units, terms = self.search(question, extra_terms, k=k, hints=hints, qvec=qvec, sem_weight=sem_weight,
-                                   regional=regional, boilerplate=boilerplate, transitional=transitional, date=date)
+                                   regional=regional, boilerplate=boilerplate, transitional=transitional, amending=amending,
+                                   date=date)
         if earlier:
             first, _ = self.search(earlier[0], extra_terms, k=k, hints=hints, qvec=earlier[1], sem_weight=sem_weight,
-                                   regional=regional, boilerplate=boilerplate, transitional=transitional, date=date)
+                                   regional=regional, boilerplate=boilerplate, transitional=transitional, amending=amending,
+                                   date=date)
             keep = first[:(k + 1) // 2]
             units = (keep + [u for u in units if all(u["rowid"] != f["rowid"] for f in keep)])[:k]
         if graph:

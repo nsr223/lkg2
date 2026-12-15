@@ -253,7 +253,8 @@ def qa(q: Question):
                                          earlier=(users[0], vec(users[0])) if users else None,
                                          graph=(rag.get("graph") or {}) if kg else None, records=kg,
                                          regional=rag.get("regional", "mentioned"), boilerplate=rag.get("boilerplate", 0.5),
-                                         transitional=rag.get("transitional", 0.5), date=as_of)
+                                         transitional=rag.get("transitional", 0.5),
+                                         amending=rag.get("amending", 0.5), date=as_of)
             sources = [dict(s, n=i + 1, url=f"https://www.boe.es/buscar/act.php?id={s['law']}") for i, s in enumerate(found)]
             # without dated search: the older way, today's text found first and the text on the date added below it
             date = date_found if kg and not dated_search and graph_cfg.get("dated", True) else None
