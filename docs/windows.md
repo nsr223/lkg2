@@ -67,7 +67,11 @@ python scripts\build_vectors.py search.db --jur es --versions           # about 
 (`-` means "consolidated laws only". Noah's database also includes laws with only their original text, so results
 can differ slightly from his.)
 
-For the Cibelex questions (Madrid), also add Madrid's municipal regulations, once:
+**Madrid's municipal regulations** (144 ordinances, used for the Cibelex questions) are already inside Noah's
+`search.db`, so if you copied his files, skip this. They are only searched when `municipal: true` is set in
+`config.yaml` (step 5), so with the default `false` the answers use state and regional law only. To check whether a
+database has them: `python -c "import sqlite3; print(sqlite3.connect('search.db').execute(\"SELECT COUNT(*) FROM laws WHERE jur='es-md-mun'\").fetchone()[0])"`
+(144 = included, 0 = not). If you built the database yourself, add them once:
 
 ```powershell
 python scripts\add_madrid.py search.db
