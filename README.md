@@ -35,7 +35,8 @@ LKG 2.0. Everything runs on your own computer; the model is any local model in O
 | 2 | `rag`: model + article search | The question plus the 6 articles in force that best match it, found by words (and by meaning, if vectors are built), each with its law's title | 1, plus `search.db` (and optionally `search.vec*` for search by meaning) |
 | 3 | `rag-graph`: model + search + graph | The same articles plus what the graph knows: each law's rank, status, amendments and repeals, the date each article's current version took effect, articles reached by following the cross-references, and for questions about a past date the text in force on that date | 2, plus the article history (`data/hist`, in this repository; `scripts/add_versions.py` adds it to `search.db` for search on a past date) |
 
-Scenarios 2 and 3 use the same search, prompt and model, so the difference between them measures what the graph adds.
+Scenarios 2 and 3 use the same search, prompt and model, so the difference between them measures what the graph adds. For an ablation, `rag-dated` is scenario 2 plus date-aware search only (the graph's dated article versions, without
+law records, status or links), which separates the effect of the dates from the rest of the graph.
 A fourth way, `graph-tools`, lets the model query the graph itself through four tools (also offered as an MCP
 server, `server/mcp_server.py`); see "Q&A service" below for details of all four. A step-by-step guide for Windows is
 in [docs/windows.md](docs/windows.md).

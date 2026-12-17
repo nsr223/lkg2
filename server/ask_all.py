@@ -32,7 +32,7 @@ p = argparse.ArgumentParser()
 p.add_argument("--questions", default=str(ROOT / "private" / "questions.json"))
 p.add_argument("--url", default="http://localhost:8000")
 p.add_argument("--mode", choices=["local", "frontier"], help="override config.yaml for this run")
-p.add_argument("--scenario", choices=["plain-llm", "rag", "rag-graph", "graph-tools"], help="override config.yaml for this run")
+p.add_argument("--scenario", choices=["plain-llm", "rag", "rag-graph", "graph-tools", "rag-dated"], help="override config.yaml for this run")
 p.add_argument("--lang", choices=["es", "en"], default="es", help="language of demo questions")
 p.add_argument("--model", help="model name; overrides config.yaml for this run (same provider)")
 p.add_argument("--label", help='name for this system in the results (default: "lkg2_<mode>", or the --model name)')
@@ -54,7 +54,7 @@ except httpx.HTTPError:
     sys.exit(f"The Q&A server is not running at {a.url}. Start it with: python server/app.py")
 mode = a.mode or info["mode"]
 scenario = a.scenario or info["scenario"]
-label = a.label or (a.model.replace(":", "_").replace("/", "_") if a.model else f"lkg2_{mode}") + {"rag": "_rag", "rag-graph": "_rag_graph", "graph-tools": "_graph_tools"}.get(scenario, "")
+label = a.label or (a.model.replace(":", "_").replace("/", "_") if a.model else f"lkg2_{mode}") + {"rag": "_rag", "rag-graph": "_rag_graph", "graph-tools": "_graph_tools", "rag-dated": "_rag_dated"}.get(scenario, "")
 references = path.suffix == ".jsonl" and not a.no_references
 
 out = pathlib.Path(a.out)

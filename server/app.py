@@ -33,7 +33,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONFIG = pathlib.Path(os.environ.get("LKG_CONFIG", ROOT / "config.yaml"))
 EXAMPLE_CONFIG = ROOT / "config.example.yaml"   # committed defaults; config.yaml is your own copy (not committed)
 MODES = ("local", "frontier")
-SCENARIOS = ("plain-llm", "rag", "rag-graph", "graph-tools")
+SCENARIOS = ("plain-llm", "rag", "rag-graph", "graph-tools", "rag-dated")
 # /api/question names the scenarios by number (as in the project plan) or by a short name
 METHODS = {"1": "plain-llm", "llm": "plain-llm", "2": "rag", "rag": "rag", "3": "rag-graph", "lkg": "rag-graph",
            "3b": "graph-tools", "lkg-tools": "graph-tools", **{s: s for s in SCENARIOS}}
@@ -113,7 +113,7 @@ class Turn(BaseModel):
 class Question(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     mode: str | None = Field(None, description="local or frontier; overrides config.yaml for this question")
-    scenario: str | None = Field(None, description="plain-llm, rag, rag-graph or graph-tools; overrides config.yaml for this question")
+    scenario: str | None = Field(None, description="plain-llm, rag, rag-graph or graph-tools (rag-dated: an ablation, rag plus date-aware search only); overrides config.yaml for this question")
     model: str | None = Field(None, max_length=100, description="model name; overrides config.yaml for this question (same provider)")
     provider: str | None = Field(None, description="frontier mode: anthropic, openai, gemini or deepseek; overrides config.yaml")
     language: str | None = Field(None, description="es or en: the language of the answer (default: the question's)")
@@ -232,11 +232,14 @@ def qa(q: Question):
             # scenario 2 (rag) is text only: the articles found, each with its law's title and the article's name.
             # Scenario 3 (rag-graph) adds what comes from the knowledge graph: records of the laws the question names
             # (rank, scope, status, amended or repealed by), each article's scope, status and version date, and linked articles.
+            # rag-dated (an ablation): scenario 2 plus date-aware search only, without law records, status or links, so
+            # the effect of the dated article versions can be told apart from the rest of the graph.
             kg = scenario == "rag-graph"
+            dated = kg or scenario == "rag-dated"
             users = [t["content"] for t in history if t["role"] == "user"]
             graph_cfg = rag.get("graph") or {}
-            dated_search = kg and graph_cfg.get("dated_search", False)
-            if kg:
+            dated_search = dated and graph_cfg.get("dated_search", False)
+            if dated:
                 date_found = retrieve.question_date(asked, time.strftime("%Y-%m-%d"))
             if dated_search and date_found:
                 # The code finds the date; the model only decides whether the law of that date or today's governs what is
@@ -276,6 +279,8 @@ def qa(q: Question):
                     if s.get("via"):
                         info.append("enlazado: " + s["via"])
                     head += " (" + "; ".join(info) + ")"
+                elif dated and s.get("old"):   # rag-dated: only the dates of an earlier version
+                    head += f" (versión vigente del {s['since']} al {s['until']}; el texto actual es distinto)"
                 blocks.append(f"[{s['n']}] {head}\n{s['text']}")
             head = f"Fragmentos (textos vigentes el {as_of}):" if as_of else "Fragmentos:"
             prompt = head + "\n\n" + "\n\n".join(blocks) + f"\n\nPregunta: {question}"
