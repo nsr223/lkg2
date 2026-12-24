@@ -244,7 +244,10 @@ def ask(config, question, mode, system=None, history=None, model=None, provider=
     timeout = config.get("timeout", 120)
     turns = list(history or []) + [{"role": "user", "content": question}]
     if mode == "local":
-        return ask_ollama(dict(config["local"], **({"model": model} if model else {})), turns, system, temperature, timeout)
+        cfg = dict(config["local"], **({"model": model} if model else {}))
+        if system in (REWRITE_PROMPT, DATE_PROMPT):   # local.think is for the answer; the search stays the same
+            cfg["think"] = False
+        return ask_ollama(cfg, turns, system, temperature, timeout)
     provider = provider or config["frontier"]["provider"]
     if provider not in FRONTIER:
         raise ModelError(f"Unknown frontier provider {provider!r}: use anthropic, openai, gemini or deepseek.")

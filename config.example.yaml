@@ -49,6 +49,8 @@ local:
   num_ctx: 8192                  # context length; RAG prompts need more than Ollama's default
   num_ctx_tools: 16384           # context length for graph-tools, where tool results add up over several rounds
   think: false                   # thinking models (qwen3 and later) answer directly instead of thinking first
+                                 # true: think before the final answer only (not when preparing the search); also raise
+                                 # num_ctx (e.g. 32768) and timeout (e.g. 600), because thinking takes room and time
 
 frontier:
   provider: anthropic            # anthropic, openai, gemini or deepseek
