@@ -97,10 +97,10 @@ def ask_anthropic(cfg, turns, system, temperature, timeout):
     return "".join(b.get("text", "") for b in data.get("content", [])), "anthropic", model
 
 
-def _chat_completions(provider, url, cfg, turns, system, temperature, timeout):
+def _chat_completions(provider, url, cfg, turns, system, temperature, timeout, extra=None):
     """OpenAI's chat format, which DeepSeek's API also uses."""
     model = cfg["model"]
-    body = {"model": model, "messages": [{"role": "system", "content": system}] + turns}
+    body = {"model": model, "messages": [{"role": "system", "content": system}] + turns, **(extra or {})}
     if temperature is not None:
         body["temperature"] = temperature
     headers = {"Authorization": f"Bearer {_key(provider)}"}
@@ -113,7 +113,9 @@ def ask_openai(cfg, turns, system, temperature, timeout):
 
 
 def ask_deepseek(cfg, turns, system, temperature, timeout):
-    return _chat_completions("deepseek", "https://api.deepseek.com/chat/completions", cfg, turns, system, temperature, timeout)
+    # DeepSeek's models think unless told not to; frontier.think (default false) decides, as local.think does for Ollama
+    extra = {"thinking": {"type": "enabled" if cfg.get("think", False) else "disabled"}}
+    return _chat_completions("deepseek", "https://api.deepseek.com/chat/completions", cfg, turns, system, temperature, timeout, extra)
 
 
 def ask_gemini(cfg, turns, system, temperature, timeout):
@@ -148,12 +150,12 @@ FRONTIER = {"anthropic": ask_anthropic, "openai": ask_openai, "gemini": ask_gemi
 
 # Hosted models by the start of their name. Anything else (gemma3:12b, qwen2.5:7b, deepseek-r1:8b...) is an Ollama model.
 NAME_PREFIXES = (("claude", "anthropic"), ("gemini", "gemini"), ("gemma-", "gemini"), ("gpt-", "openai"), ("o1", "openai"),
-                 ("o3", "openai"), ("o4", "openai"), ("deepseek-chat", "deepseek"), ("deepseek-reasoner", "deepseek"))
+                 ("o3", "openai"), ("o4", "openai"), ("deepseek-", "deepseek"))
 
 
 def provider_for(model):
     """Which provider serves a model, from its name: "claude-sonnet-5-5" -> anthropic, "gemini-3.5-flash" -> gemini,
-    "deepseek-chat" -> deepseek, "gpt-..." -> openai. Names with a tag ("gemma3:12b") and any others -> ollama."""
+    "deepseek-v4-pro" -> deepseek, "gpt-..." -> openai. Names with a tag ("gemma3:12b") and any others -> ollama."""
     name = model.strip().lower()
     if ":" not in name:
         for prefix, provider in NAME_PREFIXES:

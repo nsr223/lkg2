@@ -171,7 +171,8 @@ def qa_info():
             "rag_available": rag, "search_by_meaning": bool(index and index.vectors and (config.get("rag", {}).get("semantic") or {}).get("enabled", True)), "mode": config["mode"], "provider": provider, "model": model,
             "municipal": bool(config.get("rag", {}).get("municipal", False)),
             "dated_search": bool(((config.get("rag", {}).get("graph") or {}).get("dated_search", False))),
-            "think": bool((config.get("local") or {}).get("think", False))}
+            "think": bool((config.get(config["mode"]) or {}).get("think", False)),
+            "today": str(config.get("today") or time.strftime("%Y-%m-%d"))}
 
 
 @app.post("/api/qa", response_model=Answer)
@@ -241,7 +242,7 @@ def qa(q: Question):
             graph_cfg = rag.get("graph") or {}
             dated_search = dated and graph_cfg.get("dated_search", False)
             if dated:
-                date_found = retrieve.question_date(asked, time.strftime("%Y-%m-%d"))
+                date_found = retrieve.question_date(asked, str(config.get("today") or time.strftime("%Y-%m-%d")))
             if dated_search and date_found:
                 # The code finds the date; the model only decides whether the law of that date or today's governs what is
                 # asked ("me contrataron en 2019, ¿pueden despedirme ahora?" needs today's law). If unsure: today's.

@@ -54,14 +54,17 @@ local:
 
 frontier:
   provider: anthropic            # anthropic, openai, gemini or deepseek
-  model: claude-sonnet-5-5       # a model name from that provider (e.g. gemini-3.5-flash for gemini, deepseek-chat for deepseek)
+  model: claude-sonnet-5-5       # a model name from that provider (e.g. gemini-3.5-flash for gemini, deepseek-v4-pro for deepseek)
                                  # POST /api/question picks the provider from the model name instead
+  think: false                   # DeepSeek only: true lets it think before answering
 
 evaluation:                      # POST /api/evaluation: models that grade an answer; each needs its API key in .env
   judges: [claude-sonnet-5-5, gemini-3.5-flash, deepseek-chat]
 
 temperature: 0                   # remove this line if a model rejects it
 timeout: 120                     # seconds to wait for an answer
+# today: 2026-11-15              # treat this as today's date when looking for a past date in a question (for repeating a
+                                 # run in a later year); default: the real date
 port: 8000
 
 # Demo questions for the Q&A tab. Kept out of git (private/ is ignored) so they never become public.
