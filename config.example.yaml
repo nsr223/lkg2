@@ -46,6 +46,8 @@ mode: local
 local:
   model: qwen2.5:7b              # any model pulled with `ollama pull`, e.g. llama3.1:8b, gemma2:9b
   url: http://localhost:11434
+  api: ollama                    # llama.cpp: ask a llama-server at chat_url instead (its -c sets the context length)
+  chat_url: http://localhost:8081
   num_ctx: 8192                  # context length; RAG prompts need more than Ollama's default
   num_ctx_tools: 16384           # context length for graph-tools, where tool results add up over several rounds
   think: false                   # thinking models (qwen3 and later) answer directly instead of thinking first

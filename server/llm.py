@@ -78,7 +78,20 @@ def ollama_chat(cfg, body, timeout):
     return message
 
 
+def ask_llamacpp(cfg, turns, system, temperature, timeout):
+    """A local model served by llama.cpp (llama-server), with the chat template stored in the model file. For models whose
+    makers advise against Ollama. The search by meaning still uses Ollama."""
+    url, model = cfg.get("chat_url", "http://localhost:8081").rstrip("/"), cfg["model"]
+    body = {"model": model, "messages": [{"role": "system", "content": system}] + turns, "repeat_penalty": 1.0}
+    if temperature is not None:
+        body["temperature"] = temperature
+    data = _post(f"{url}/v1/chat/completions", body, {}, timeout)
+    return THINK_TAGS.sub("", data["choices"][0]["message"].get("content") or ""), "llama.cpp", model
+
+
 def ask_ollama(cfg, turns, system, temperature, timeout):
+    if cfg.get("api", "ollama") == "llama.cpp":
+        return ask_llamacpp(cfg, turns, system, temperature, timeout)
     model = cfg["model"]
     body = {"model": model, "stream": False, "messages": [{"role": "system", "content": system}] + turns}
     body["options"] = {"num_ctx": cfg.get("num_ctx", 8192)}   # Ollama's default context is too short for RAG prompts
@@ -167,7 +180,7 @@ def provider_for(model):
 def describe(config, mode, model=None, provider=None):
     """Which provider and model a question would go to, without calling it."""
     if mode == "local":
-        return "ollama", model or config["local"]["model"]
+        return config["local"].get("api", "ollama"), model or config["local"]["model"]
     f = config["frontier"]
     return provider or f["provider"], model or f["model"]
 
