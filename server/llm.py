@@ -3,10 +3,13 @@
 Local models run in Ollama; hosted ("frontier") models are Anthropic, OpenAI, Gemini and DeepSeek, with API keys
 in the .env file.
 """
+import logging
 import os
 import re
 
 import httpx
+
+log = logging.getLogger("uvicorn.error")   # shown in the server's window
 
 SYSTEM_PROMPT = (
     "Eres un asistente sobre legislación española. Responde de forma breve y precisa. "
@@ -133,14 +136,23 @@ def ask_deepseek(cfg, turns, system, temperature, timeout):
 
 def ask_gemini(cfg, turns, system, temperature, timeout):
     model = cfg["model"]
+    version = int((re.match(r"gemini-(\d+)", model) or [0, 0])[1])
+    settings = {}
+    if temperature is not None and version < 4:   # Gemini 4 ignores the temperature
+        settings["temperature"] = temperature
+    if version >= 3:   # these models cannot turn thinking off; "low" is the least that all of them accept
+        settings["thinkingConfig"] = {"thinkingLevel": cfg.get("thinking_level", "low")}
     body = {"systemInstruction": {"parts": [{"text": system}]},   # Gemini calls the assistant role "model"
-            "contents": [{"role": "model" if t["role"] == "assistant" else "user", "parts": [{"text": t["content"]}]} for t in turns]}
-    if temperature is not None:
-        body["generationConfig"] = {"temperature": temperature}
+            "contents": [{"role": "model" if t["role"] == "assistant" else "user", "parts": [{"text": t["content"]}]} for t in turns],
+            "generationConfig": settings,
+            "store": False}   # do not keep the request in the project's logs (new paid projects do by default)
     headers = {"x-goog-api-key": _key("gemini")}
     data = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", body, headers, timeout)
-    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-    return "".join(p.get("text", "") for p in parts), "gemini", model
+    used = data.get("usageMetadata", {})
+    log.info("gemini tokens: %s in, %s out, %s thinking (%s)", used.get("promptTokenCount", 0), used.get("candidatesTokenCount", 0),
+             used.get("thoughtsTokenCount", 0), data.get("modelVersion", model))
+    parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+    return "".join(p.get("text", "") for p in parts if not p.get("thought")), "gemini", model
 
 
 def embed(cfg, text, timeout=60):

@@ -59,6 +59,7 @@ frontier:
   model: claude-sonnet-5-5       # a model name from that provider (e.g. gemini-3.5-flash for gemini, deepseek-v4-pro for deepseek)
                                  # POST /api/question picks the provider from the model name instead
   think: false                   # DeepSeek only: true lets it think before answering
+  thinking_level: low            # Gemini 3 and later only: low, medium or high (they cannot turn thinking off)
 
 evaluation:                      # POST /api/evaluation: models that grade an answer; each needs its API key in .env
   judges: [claude-sonnet-5-5, gemini-3.5-flash, deepseek-chat]
